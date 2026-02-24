@@ -84,7 +84,7 @@ const sections: Section[] = [
         type: "text",
         text: "Student ID or Email",
         helperText: "Used only to match your responses to your profile.",
-        placeholder: "e.g., s1234567 or name@example.edu",
+        placeholder: "e.g., 101, 102, 103, etc.",
       },
       {
         id: "q2_age",
@@ -160,7 +160,6 @@ const sections: Section[] = [
         id: "focus_matrix_q1_9",
         type: "matrixScale",
         text: "For each statement below, choose how often this feels true for you.",
-        helperText: "This compact layout reduces scrolling while keeping each choice clear.",
         scaleLabels: {
           1: "Never",
           3: "Sometimes",
@@ -311,7 +310,7 @@ const sections: Section[] = [
     id: "information-processing",
     title: "How You Process Written Information & Numbers",
     description:
-      "Everyone processes information differently. This section explores reading, writing, and maths, with no judgment.",
+      "You can also answer based on childhood experiences. Everyone processes information differently. This section explores reading, writing, and maths, with no judgment.",
     questions: [
       // Reading Q39–47 (Never → Sometimes → Always)
       ...[
@@ -393,7 +392,7 @@ const sections: Section[] = [
     id: "handwriting-motor",
     title: "Writing by Hand & Fine Motor Tasks",
     description:
-      "This section is about the physical act of writing and other fine motor tasks.",
+      "You can also answer based on childhood experiences. This section is about the physical act of writing and other fine motor tasks.",
     questions: [
       ...[
         "My handwriting is difficult for others (or myself) to read.",
@@ -1342,7 +1341,7 @@ export default function QuizPage() {
               Learning Style Questionnaire
             </p>
             <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-              Calm, multi-page survey (like SurveyMonkey)
+              A multi-page survey about your learning style
             </h1>
             <p className="mt-1 text-xs text-slate-600 sm:text-sm">
               Only one section of questions is visible at a time. You can step
@@ -1430,8 +1429,8 @@ export default function QuizPage() {
 
             {submitStatus === "success" && (
               <p className="text-xs text-emerald-700">
-                Thank you – your responses have been sent to the server. In
-                production, this is where they will be written into your Google
+                Thank you – your responses have been sent to our server. In
+                production, this is where they will be written into our Google
                 Sheet.
               </p>
             )}

@@ -45,9 +45,8 @@ export default function Home() {
               instructions on each step.
             </p>
             <ul className="mt-2 space-y-1 text-sm text-slate-600">
-              <li>• Around 7–10 short sections</li>
+              <li>• 10 short sections</li>
               <li>• Mix of sliders, multiple choice, checkboxes, and ranking</li>
-              <li>• Neutral, strengths-based language throughout</li>
             </ul>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <Link
@@ -95,16 +94,8 @@ export default function Home() {
           </h2>
           <div className="mt-3 grid gap-4 text-sm text-slate-600 md:grid-cols-3">
             <p>
-              • Calm, low-contrast background with high-contrast text for readability.
-              No flashing elements, harsh colors, or cluttered question groups.
-            </p>
-            <p>
-              • Only one section of questions is visible at a time, similar to
-              platforms like SurveyMonkey, to reduce cognitive load.
-            </p>
-            <p>
               • Designed for keyboard and screen reader compatibility. Final data is
-              sent directly to your secure Google Sheet via a private API route.
+              sent directly to our secure Google Sheet via a private API route.
             </p>
           </div>
         </section>
