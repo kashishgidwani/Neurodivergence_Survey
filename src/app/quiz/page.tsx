@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 
@@ -1271,6 +1271,10 @@ export default function QuizPage() {
   const [submitStatus, setSubmitStatus] = useState<
     "idle" | "submitting" | "success" | "error"
   >("idle");
+  const [submitErrorMessage, setSubmitErrorMessage] = useState<string | null>(
+    null,
+  );
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1312,6 +1316,10 @@ export default function QuizPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
+    if (submitStatus === "success") return;
+    submittingRef.current = true;
+    setSubmitErrorMessage(null);
     setSubmitStatus("submitting");
     try {
       const res = await fetch("/api/quiz", {
@@ -1320,13 +1328,30 @@ export default function QuizPage() {
         body: JSON.stringify({ answers }),
       });
 
+      const data = await res.json().catch(() => ({}));
+
       if (!res.ok) {
-        throw new Error("Request failed");
+        const message =
+          typeof data.message === "string"
+            ? data.message
+            : data.error_type === "VALIDATION_ERROR"
+              ? "Participant ID must be a whole number between 101 and 115."
+              : data.error_type === "MISSING_REQUIRED_FIELD"
+                ? "Participant ID is required and must be between 101 and 115."
+                : "Something went wrong. Please try again.";
+        setSubmitErrorMessage(message);
+        setSubmitStatus("error");
+        return;
       }
 
       setSubmitStatus("success");
     } catch {
+      setSubmitErrorMessage(
+        "Network or unexpected error. Your answers are saved in this browser.",
+      );
       setSubmitStatus("error");
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -1416,8 +1441,13 @@ export default function QuizPage() {
                   </button>
                 ) : (
                   <button
-                    type="submit"
-                    className="inline-flex items-center justify-center rounded-full bg-emerald-700 px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
+                    type="button"
+                    disabled={submitStatus === "submitting"}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleSubmit(e as unknown as React.FormEvent<HTMLFormElement>);
+                    }}
+                    className="inline-flex items-center justify-center rounded-full bg-emerald-700 px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-60"
                   >
                     {submitStatus === "submitting"
                       ? "Submitting…"
@@ -1435,9 +1465,9 @@ export default function QuizPage() {
               </p>
             )}
             {submitStatus === "error" && (
-              <p className="text-xs text-red-600">
-                Something went wrong while submitting. Your answers are still
-                saved in this browser; please try again.
+              <p className="text-xs text-red-600" role="alert">
+                {submitErrorMessage ??
+                  "Something went wrong while submitting. Your answers are still saved in this browser; please try again."}
               </p>
             )}
           </form>

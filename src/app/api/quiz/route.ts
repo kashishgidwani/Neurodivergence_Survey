@@ -2,8 +2,22 @@ import { NextResponse } from "next/server";
 import { google } from "googleapis";
 
 type QuizPayload = {
-  answers: Record<string, unknown>;
+  answers?: Record<string, unknown>;
 };
+
+type LogLevel = "info" | "warn" | "error";
+
+type ErrorType =
+  | "METHOD_NOT_ALLOWED"
+  | "INVALID_CONTENT_TYPE"
+  | "JSON_PARSE_ERROR"
+  | "VALIDATION_ERROR"
+  | "MISSING_REQUIRED_FIELD"
+  | "GOOGLE_AUTH_ERROR"
+  | "GOOGLE_QUOTA_ERROR"
+  | "GOOGLE_APPEND_ERROR"
+  | "CONFIG_ERROR"
+  | "UNEXPECTED_ERROR";
 
 const sheetsScope = ["https://www.googleapis.com/auth/spreadsheets"];
 
@@ -160,6 +174,66 @@ const QUIZ_QUESTION_IDS = [
   "q127_suspected_differences",
 ] as const;
 
+function generateRequestId(): string {
+  try {
+    // eslint-disable-next-line no-restricted-globals
+    if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+      // @ts-ignore
+      return crypto.randomUUID() as string;
+    }
+  } catch {
+    // ignore
+  }
+  return `req_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function getSafeHeaders(headers: Headers): Record<string, string> {
+  const safe: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    const lower = key.toLowerCase();
+    if (lower === "cookie" || lower === "authorization") return;
+    safe[key] = value;
+  });
+  return safe;
+}
+
+function sanitizeBody(body: unknown): unknown {
+  if (!body || typeof body !== "object") return body;
+  try {
+    const clone = JSON.parse(JSON.stringify(body)) as any;
+    if (clone && typeof clone === "object" && "answers" in clone) {
+      const a = clone.answers;
+      if (a && typeof a === "object") {
+        if ("q1_student_id_email" in a) {
+          a.q1_student_id_email = "[REDACTED]";
+        }
+      }
+    }
+    return clone;
+  } catch {
+    return body;
+  }
+}
+
+function log(
+  level: LogLevel,
+  requestId: string,
+  payload: Record<string, unknown>,
+) {
+  const entry = {
+    level,
+    requestId,
+    timestamp: new Date().toISOString(),
+    ...payload,
+  };
+
+  if (level === "error") {
+    console.error(JSON.stringify(entry));
+  } else {
+    console.log(JSON.stringify(entry));
+  }
+}
+
 function getJwtClient() {
   const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
   const key = process.env.GOOGLE_PRIVATE_KEY;
@@ -177,49 +251,181 @@ function getJwtClient() {
   });
 }
 
+function buildErrorResponse(options: {
+  status: number;
+  errorType: ErrorType;
+  message: string;
+  requestId: string;
+  missingFields?: string[];
+}) {
+  const { status, errorType, message, requestId, missingFields } = options;
+  const body: Record<string, unknown> = {
+    error_type: errorType,
+    message,
+    request_id: requestId,
+  };
+  if (missingFields && missingFields.length > 0) {
+    body.missing_fields = missingFields;
+  }
+  return NextResponse.json(body, { status });
+}
+
 export async function POST(request: Request) {
+  const requestId = generateRequestId();
+  const method = request.method || "UNKNOWN";
+  const contentType = request.headers.get("content-type") || "unknown";
+  const userAgent = request.headers.get("user-agent") || "unknown";
+
+  log("info", requestId, {
+    event: "request_received",
+    route: "/api/quiz",
+    method,
+    contentType,
+    userAgent,
+    headers: getSafeHeaders(request.headers),
+  });
+
+  if (method.toUpperCase() !== "POST") {
+    log("warn", requestId, {
+      event: "method_not_allowed",
+      allowed: "POST",
+    });
+    return buildErrorResponse({
+      status: 405,
+      errorType: "METHOD_NOT_ALLOWED",
+      message: "Only POST requests are allowed.",
+      requestId,
+    });
+  }
+
+  if (!contentType.toLowerCase().includes("application/json")) {
+    log("warn", requestId, {
+      event: "invalid_content_type",
+      contentType,
+    });
+    return buildErrorResponse({
+      status: 400,
+      errorType: "INVALID_CONTENT_TYPE",
+      message: "Content-Type must be application/json.",
+      requestId,
+    });
+  }
+
+  let parsedBody: QuizPayload;
+
   try {
-    const body = (await request.json()) as QuizPayload;
+    parsedBody = (await request.json()) as QuizPayload;
+  } catch (error) {
+    log("error", requestId, {
+      event: "json_parse_error",
+      error_type: "JSON_PARSE_ERROR",
+      error_message: (error as Error).message,
+    });
+    return buildErrorResponse({
+      status: 400,
+      errorType: "JSON_PARSE_ERROR",
+      message: "Request body could not be parsed as valid JSON.",
+      requestId,
+    });
+  }
 
-    if (!body || typeof body !== "object" || !body.answers) {
-      return NextResponse.json(
-        { error: "Invalid payload" },
-        { status: 400 },
-      );
-    }
+  log("info", requestId, {
+    event: "request_body_parsed",
+    body: sanitizeBody(parsedBody),
+  });
 
-    const answers = body.answers as Record<string, unknown>;
+  if (!parsedBody || typeof parsedBody !== "object") {
+    log("warn", requestId, {
+      event: "validation_error",
+      reason: "Body is not an object",
+    });
+    return buildErrorResponse({
+      status: 400,
+      errorType: "VALIDATION_ERROR",
+      message: "Request body must be a JSON object.",
+      requestId,
+    });
+  }
 
-    const participantIdRaw = String(
-      answers.q1_student_id_email ?? "",
-    ).trim();
-    const participantIdNum = Number(participantIdRaw);
+  if (!parsedBody.answers || typeof parsedBody.answers !== "object") {
+    log("warn", requestId, {
+      event: "missing_required_field",
+      missingFields: ["answers"],
+    });
+    return buildErrorResponse({
+      status: 400,
+      errorType: "MISSING_REQUIRED_FIELD",
+      message: "Field 'answers' is required and must be an object.",
+      requestId,
+      missingFields: ["answers"],
+    });
+  }
 
-    if (
-      !participantIdRaw ||
-      !Number.isInteger(participantIdNum) ||
-      participantIdNum < 101 ||
-      participantIdNum > 115
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Participant ID must be a whole number between 101 and 115.",
-        },
-        { status: 400 },
-      );
-    }
+  const answers = parsedBody.answers as Record<string, unknown>;
 
-    const spreadsheetId = process.env.GOOGLE_SHEETS_QUIZ_ID;
-    const range =
-      process.env.GOOGLE_SHEETS_QUIZ_RANGE && process.env.GOOGLE_SHEETS_QUIZ_RANGE.trim().length > 0
-        ? process.env.GOOGLE_SHEETS_QUIZ_RANGE
-        : "Sheet1!A:Z";
+  const participantIdRaw = String(
+    answers.q1_student_id_email ?? "",
+  ).trim();
+  const participantIdNum = Number(participantIdRaw);
 
-    if (!spreadsheetId) {
-      throw new Error("GOOGLE_SHEETS_QUIZ_ID is not set");
-    }
+  if (!participantIdRaw) {
+    log("warn", requestId, {
+      event: "missing_required_field",
+      missingFields: ["q1_student_id_email"],
+    });
+    return buildErrorResponse({
+      status: 400,
+      errorType: "MISSING_REQUIRED_FIELD",
+      message:
+        "Participant ID (q1_student_id_email) is required and must be between 101 and 115.",
+      requestId,
+      missingFields: ["q1_student_id_email"],
+    });
+  }
 
+  if (
+    !Number.isInteger(participantIdNum) ||
+    participantIdNum < 101 ||
+    participantIdNum > 115
+  ) {
+    log("warn", requestId, {
+      event: "validation_error",
+      field: "q1_student_id_email",
+      value: "[REDACTED]",
+      reason: "Participant ID must be integer between 101 and 115",
+    });
+    return buildErrorResponse({
+      status: 400,
+      errorType: "VALIDATION_ERROR",
+      message:
+        "Participant ID must be a whole number between 101 and 115.",
+      requestId,
+      missingFields: [],
+    });
+  }
+
+  const spreadsheetId = process.env.GOOGLE_SHEETS_QUIZ_ID;
+  const range =
+    process.env.GOOGLE_SHEETS_QUIZ_RANGE &&
+    process.env.GOOGLE_SHEETS_QUIZ_RANGE.trim().length > 0
+      ? process.env.GOOGLE_SHEETS_QUIZ_RANGE
+      : "Sheet1!A:Z";
+
+  if (!spreadsheetId) {
+    log("error", requestId, {
+      event: "config_error",
+      error_type: "CONFIG_ERROR",
+      message: "GOOGLE_SHEETS_QUIZ_ID is not set",
+    });
+    return buildErrorResponse({
+      status: 500,
+      errorType: "CONFIG_ERROR",
+      message: "Server configuration error.",
+      requestId,
+    });
+  }
+
+  try {
     const auth = getJwtClient();
     await auth.authorize();
     const sheets = google.sheets({ version: "v4", auth });
@@ -239,6 +445,13 @@ export async function POST(request: Request) {
       }),
     ];
 
+    log("info", requestId, {
+      event: "google_append_attempt",
+      spreadsheetId,
+      range,
+      rowLength: row.length,
+    });
+
     await sheets.spreadsheets.values.append({
       spreadsheetId,
       range,
@@ -248,13 +461,59 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    console.error("Quiz submission error", error);
+    log("info", requestId, {
+      event: "google_append_success",
+    });
+
     return NextResponse.json(
-      { error: "Failed to process quiz submission" },
-      { status: 500 },
+      { ok: true, request_id: requestId },
+      { status: 200 },
     );
+  } catch (error) {
+    const err = error as any;
+    const status =
+      err?.code ?? err?.response?.status ?? err?.status ?? 500;
+
+    let errorType: ErrorType = "UNEXPECTED_ERROR";
+    let message = "Unexpected error while submitting quiz.";
+
+    const googleErrors: unknown =
+      err?.errors || err?.response?.data?.error || err?.data;
+
+    if (status === 401 || status === 403) {
+      errorType = "GOOGLE_AUTH_ERROR";
+      message = "Authentication error while writing to Google Sheets.";
+    } else if (
+      status === 403 &&
+      JSON.stringify(googleErrors).includes("quota")
+    ) {
+      errorType = "GOOGLE_QUOTA_ERROR";
+      message = "Google Sheets API quota exceeded.";
+    } else if (status === 404) {
+      errorType = "GOOGLE_APPEND_ERROR";
+      message =
+        "Google Sheets target (spreadsheet or range) was not found.";
+    } else if (status >= 400 && status < 500) {
+      errorType = "GOOGLE_APPEND_ERROR";
+      message = "Google Sheets rejected the request.";
+    }
+
+    log("error", requestId, {
+      event: "google_api_error",
+      error_type: errorType,
+      http_status: status,
+      google_errors: googleErrors,
+      error_message: err?.message ?? String(err),
+      stack: err?.stack,
+    });
+
+    return buildErrorResponse({
+      status: status >= 400 && status < 600 ? status : 500,
+      errorType,
+      message,
+      requestId,
+    });
   }
 }
+
 
